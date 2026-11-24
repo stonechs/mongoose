@@ -272,6 +272,9 @@ Project version: V1.0.1
 - Crinkler used a 1 MB hash table with Tiny compressor and Tiny import disabled.
 - Restored the test `mongoose.conf` in `dist/V1.0.1` to the default port 8000.
 - The old installed service was not stopped or uninstalled during verification.
+- Implementation and build changes were committed locally as `3d11b1df`.
+- The local `V1.0.1` tag is created after this status update; the branch and tag
+  are ready for GitHub push when explicitly requested.
 
 ## V1.0.1 update (2026-11-24)
 
