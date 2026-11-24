@@ -1,7 +1,7 @@
 # Project status
 
 Updated: 2026-11-24
-Project version: V1.0.1
+Project version: V1.0.2
 
 ## Baseline
 
@@ -155,7 +155,7 @@ Project version: V1.0.1
 
 ## Versioning
 
-- Current project version: V1.0.1. The tray menu displays this application
+- Current project version: V1.0.2. The tray menu displays this application
   version; increment the patch component by 0.0.1 for each code change.
 - After a code change builds and its applicable runtime checks pass, record it
   in a local Git commit and create the matching version tag.
@@ -287,3 +287,19 @@ Project version: V1.0.1
   headless dialog test opened the embedded template, found all expected controls,
   and saved settings. The server returned HTTP 200 for `/` and `/files/`; its
   process was stopped and port 8000 was clear afterward.
+
+## V1.0.2 port conflict alert (2026-11-24)
+
+- A short loopback TCP probe checks whether the configured port already has a
+  listener before Mongoose binds it.
+- On conflict, the tray icon switches to the Windows warning icon, shows one
+  warning notification, and changes its hover text. After a successful bind,
+  the original icon and hover text return.
+- Headless tray regression captured the warning icon and notification data
+  while a test listener occupied port 8000. Settings changed to port 8001;
+  `/` and `/files/` returned HTTP 200 and the icon state returned to normal.
+- Rebuilt and independently tested Clang x86 (51,200 B), Crinkler x86
+  (23,098 B), and Clang x64 (65,024 B). All served `/` and `/files/` with
+  HTTP 200; test processes exited and released port 8001.
+- Crinkler used a 1 MB hash table; Tiny compressor and Tiny import were off.
+- Restored `dist/V1.0.2/mongoose.conf` to port 8000 after testing.

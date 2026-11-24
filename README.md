@@ -1,6 +1,6 @@
 # Mongoose HTTP Server
 
-Windows IPv4 static web server based on Mongoose. Current version: **V1.0.1**.
+Windows IPv4 static web server based on Mongoose. Current version: **V1.0.2**.
 
 ## Build
 

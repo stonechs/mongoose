@@ -9,7 +9,7 @@
 #ifndef HTTP_PORT
 #define HTTP_PORT 8000
 #endif
-#define APP_VERSION L"V1.0.1"
+#define APP_VERSION L"V1.0.2"
 
 #define WM_TRAY (WM_APP + 1)
 #define ID_QUIT 100
@@ -35,11 +35,13 @@ static Settings s_settings = {HTTP_PORT, TRUE};
 static WCHAR s_root_w[MAX_PATH], s_config_path[MAX_PATH];
 static char s_root[MAX_PATH * 4];
 static HWND s_window;
+static HICON s_normal_icon;
 static UINT s_taskbar_created;
 static NOTIFYICONDATAW s_icon;
 static volatile LONG s_stop;
 static BOOL s_restart;
 static BOOL s_http_listening;
+static BOOL s_tray_status_set;
 static SERVICE_STATUS_HANDLE s_service_handle;
 static SERVICE_STATUS s_service_status;
 
@@ -148,6 +150,24 @@ static BOOL listen_http(struct mg_mgr *mgr) {
   for (unsigned i = 0; i < sizeof(prefix) - 1; i++) *p++ = prefix[i];
   *append_uint(p, s_settings.port) = '\0';
   return mg_http_listen(mgr, url, http_handler, NULL) != NULL;
+}
+
+static BOOL port_in_use(UINT port) {
+  SOCKET fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  struct sockaddr_in addr;
+  int result;
+  if (fd == INVALID_SOCKET) return FALSE;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons((u_short) port);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  result = connect(fd, (struct sockaddr *) &addr, sizeof(addr));
+  closesocket(fd);
+  return result == 0;
+}
+
+static BOOL start_http(struct mg_mgr *mgr) {
+  return !port_in_use(s_settings.port) && listen_http(mgr);
 }
 
 static void show_system_error(void) {
@@ -337,6 +357,7 @@ static BOOL create_tray(void) {
                                16, 16, LR_DEFAULTCOLOR);
 #endif
   if (!wc.hIcon) return FALSE;
+  s_normal_icon = wc.hIcon;
   wc.lpszClassName = L"MongooseWebServer";
   s_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
   if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return FALSE;
@@ -352,10 +373,30 @@ static BOOL create_tray(void) {
   lstrcpynW(s_icon.szTip, L"Mongoose web server", sizeof(s_icon.szTip) / sizeof(s_icon.szTip[0]));
   if (!Shell_NotifyIconW(NIM_ADD, &s_icon)) {
     DestroyWindow(s_window); s_window = NULL;
-    DestroyIcon(wc.hIcon);
+    DestroyIcon(s_normal_icon); s_normal_icon = NULL;
     return FALSE;
   }
   return TRUE;
+}
+
+static void update_tray_status(BOOL listening) {
+  BOOL changed = !s_tray_status_set || s_http_listening != listening;
+  s_http_listening = listening;
+  s_tray_status_set = TRUE;
+  if (!s_window || !changed) return;
+  s_icon.hIcon = listening ? s_normal_icon : LoadIconW(NULL, (LPCWSTR) IDI_WARNING);
+  s_icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  lstrcpynW(s_icon.szTip, listening ? L"Mongoose web server" : L"Mongoose - HTTP server not listening",
+            sizeof(s_icon.szTip) / sizeof(s_icon.szTip[0]));
+  if (!listening) {
+    lstrcpynW(s_icon.szInfoTitle, L"HTTP server unavailable",
+              sizeof(s_icon.szInfoTitle) / sizeof(s_icon.szInfoTitle[0]));
+    lstrcpynW(s_icon.szInfo, L"The configured port is in use. Open Edit Settings to change it.",
+              sizeof(s_icon.szInfo) / sizeof(s_icon.szInfo[0]));
+    s_icon.dwInfoFlags = NIIF_WARNING;
+    s_icon.uFlags |= NIF_INFO;
+  }
+  Shell_NotifyIconW(NIM_MODIFY, &s_icon);
 }
 
 static int run_server(BOOL tray) {
@@ -369,7 +410,8 @@ static int run_server(BOOL tray) {
   // or service removal from the user.
   if (tray && !create_tray()) return 1;
   mg_mgr_init(&mgr);
-  s_http_listening = listen_http(&mgr);
+  if (tray) update_tray_status(start_http(&mgr));
+  else s_http_listening = start_http(&mgr);
   if (!s_http_listening && !tray) { mg_mgr_free(&mgr); return 1; }
   if (!tray && s_service_handle) {
     s_service_status.dwCurrentState = SERVICE_RUNNING;
@@ -387,7 +429,8 @@ static int run_server(BOOL tray) {
         s_restart = FALSE;
         mg_mgr_free(&mgr);
         mg_mgr_init(&mgr);
-        s_http_listening = listen_http(&mgr);
+        if (tray) update_tray_status(start_http(&mgr));
+        else s_http_listening = start_http(&mgr);
       }
     }
     if (!InterlockedCompareExchange(&s_stop, 0, 0)) mg_mgr_poll(&mgr, 100);
@@ -396,7 +439,7 @@ static int run_server(BOOL tray) {
   if (tray) {
     Shell_NotifyIconW(NIM_DELETE, &s_icon);
     DestroyWindow(s_window); s_window = NULL;
-    DestroyIcon(s_icon.hIcon);
+    DestroyIcon(s_normal_icon); s_normal_icon = NULL;
   }
   mg_mgr_free(&mgr);
   return 0;
