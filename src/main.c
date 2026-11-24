@@ -9,7 +9,7 @@
 #ifndef HTTP_PORT
 #define HTTP_PORT 8000
 #endif
-#define APP_VERSION L"V1.0"
+#define APP_VERSION L"V1.0.1"
 
 #define WM_TRAY (WM_APP + 1)
 #define ID_QUIT 100
@@ -39,6 +39,7 @@ static UINT s_taskbar_created;
 static NOTIFYICONDATAW s_icon;
 static volatile LONG s_stop;
 static BOOL s_restart;
+static BOOL s_http_listening;
 static SERVICE_STATUS_HANDLE s_service_handle;
 static SERVICE_STATUS s_service_status;
 
@@ -117,6 +118,8 @@ static BOOL save_settings(void) {
 #if defined(MG_CRINKLER)
 extern const unsigned char mg_systray_ico[];
 extern const unsigned int mg_systray_ico_size;
+extern const unsigned char mg_settings_template[];
+extern const unsigned int mg_settings_template_size;
 
 static HICON load_embedded_icon(void) {
   const unsigned char *p = mg_systray_ico;
@@ -168,6 +171,8 @@ static BOOL service_installed(void) {
 
 static void manage_service(UINT command) {
   SC_HANDLE scm, service = NULL;
+  DWORD error = ERROR_SUCCESS;
+  BOOL deletion_pending = FALSE;
   DWORD access = command == ID_INSTALL_SERVICE ? SC_MANAGER_CREATE_SERVICE : SC_MANAGER_CONNECT;
   scm = OpenSCManagerW(NULL, NULL, access);
   if (!scm) return show_system_error();
@@ -183,13 +188,36 @@ static void manage_service(UINT command) {
     service = CreateServiceW(scm, SERVICE_NAME, SERVICE_NAME, SERVICE_ALL_ACCESS,
                              SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
                              SERVICE_ERROR_NORMAL, binary, NULL, NULL, NULL, NULL, NULL);
+    if (!service) error = GetLastError();
   } else {
-    service = OpenServiceW(scm, SERVICE_NAME, DELETE);
-    if (service && !DeleteService(service)) { CloseServiceHandle(service); service = NULL; }
+    service = OpenServiceW(scm, SERVICE_NAME, DELETE | SERVICE_STOP);
+    if (!service) error = GetLastError();
+    else {
+      SERVICE_STATUS status;
+      if (!ControlService(service, SERVICE_CONTROL_STOP, &status)) {
+        error = GetLastError();
+        if (error == ERROR_SERVICE_NOT_ACTIVE) error = ERROR_SUCCESS;
+        else if (error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
+          if (DeleteService(service)) {
+            error = ERROR_SUCCESS;
+            deletion_pending = TRUE;
+          } else {
+            error = GetLastError();
+          }
+        }
+      }
+      if (error == ERROR_SUCCESS && !deletion_pending && !DeleteService(service)) error = GetLastError();
+    }
   }
-  if (!service) show_system_error();
-  else CloseServiceHandle(service);
+  if (service) CloseServiceHandle(service);
   CloseServiceHandle(scm);
+  if (deletion_pending) {
+    MessageBoxW(NULL, L"The service is marked for removal. If it is still running, restart Windows to complete removal.",
+                L"Mongoose", MB_OK | MB_ICONINFORMATION);
+  } else if (error != ERROR_SUCCESS) {
+    SetLastError(error);
+    show_system_error();
+  }
 }
 
 static INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
@@ -227,39 +255,29 @@ static INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) 
 }
 
 static void show_settings(void) {
-  if (DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_SETTINGS),
-                     s_window, settings_proc, 0) == -1)
+#if defined(MG_CRINKLER)
+  typedef INT_PTR (WINAPI *DialogIndirectFn)(HINSTANCE, LPCDLGTEMPLATEW,
+                                             HWND, DLGPROC, LPARAM);
+  DialogIndirectFn dialog = (DialogIndirectFn) GetProcAddress(
+      GetModuleHandleW(L"user32.dll"), "DialogBoxIndirectParamW");
+  INT_PTR result = dialog && mg_settings_template_size >= sizeof(DLGTEMPLATE)
+      ? dialog(GetModuleHandleW(NULL), (LPCDLGTEMPLATEW) mg_settings_template,
+               s_window, settings_proc, 0)
+      : -1;
+#else
+  INT_PTR result = DialogBoxParamW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDD_SETTINGS),
+                                  s_window, settings_proc, 0);
+#endif
+  if (result == -1)
     show_system_error();
 }
 
-static void show_tray_menu(void) {
-  HMENU menu = CreatePopupMenu();
-  POINT point;
-  WCHAR title[80], status[80];
-  BOOL installed = service_installed();
-  if (!menu) return;
-  lstrcpyW(title, L"Mongoose web server " APP_VERSION);
-  lstrcpyW(status, installed ? L"NT service: installed" : L"NT service: not installed");
-  AppendMenuW(menu, MF_STRING | MF_GRAYED, 1, title);
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_STRING | MF_GRAYED, 2, status);
-  AppendMenuW(menu, MF_STRING | (installed ? MF_GRAYED : 0), ID_INSTALL_SERVICE, L"Install service");
-  AppendMenuW(menu, MF_STRING | (!installed ? MF_GRAYED : 0), ID_REMOVE_SERVICE, L"Deinstall service");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_STRING, ID_CONNECT, L"Start browser");
-  AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit Settings");
-  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-  AppendMenuW(menu, MF_STRING, ID_QUIT, L"Exit");
-  GetCursorPos(&point);
-  SetForegroundWindow(s_window);
-  UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, s_window, NULL);
-  PostMessageW(s_window, WM_NULL, 0, 0);
-  DestroyMenu(menu);
-  if (command == ID_CONNECT) {
+static void dispatch_tray_command(UINT command) {
+  if (command == ID_CONNECT && s_http_listening) {
     WCHAR url[64];
     const WCHAR prefix[] = L"http://127.0.0.1:";
     WCHAR *p = url;
-    for (unsigned i = 0; prefix[i]; i++) *p++ = prefix[i];
+    for (unsigned i = 0; i < sizeof(prefix) / sizeof(prefix[0]) - 1; i++) *p++ = prefix[i];
     p = append_uint_w(p, s_settings.port);
     *p++ = L'/'; *p = L'\0';
     ShellExecuteW(NULL, L"open", url, NULL, NULL, SW_SHOWNORMAL);
@@ -268,7 +286,36 @@ static void show_tray_menu(void) {
   else if (command == ID_QUIT) DestroyWindow(s_window);
 }
 
+static void show_tray_menu(void) {
+  HMENU menu = CreatePopupMenu();
+  POINT point;
+  WCHAR title[80], status[80], server_status[96];
+  BOOL installed = service_installed();
+  if (!menu) return;
+  lstrcpyW(title, L"Mongoose web server " APP_VERSION);
+  lstrcpyW(status, installed ? L"NT service: installed" : L"NT service: not installed");
+  lstrcpyW(server_status, s_http_listening ? L"HTTP server: running" : L"HTTP server: not listening");
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 1, title);
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 2, status);
+  AppendMenuW(menu, MF_STRING | MF_GRAYED, 3, server_status);
+  AppendMenuW(menu, MF_STRING | (installed ? MF_GRAYED : 0), ID_INSTALL_SERVICE, L"Install service");
+  AppendMenuW(menu, MF_STRING | (!installed ? MF_GRAYED : 0), ID_REMOVE_SERVICE, L"Deinstall service");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, MF_STRING | (s_http_listening ? 0 : MF_GRAYED), ID_CONNECT, L"Start browser");
+  AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Edit Settings");
+  AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+  AppendMenuW(menu, MF_STRING, ID_QUIT, L"Exit");
+  GetCursorPos(&point);
+  SetForegroundWindow(s_window);
+  UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, s_window, NULL);
+  PostMessageW(s_window, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+  dispatch_tray_command(command);
+}
+
 static LRESULT CALLBACK tray_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_COMMAND) { dispatch_tray_command(LOWORD(wp)); return 0; }
   if (msg == WM_TRAY) {
     if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) show_tray_menu();
     return 0;
@@ -318,9 +365,17 @@ static int run_server(BOOL tray) {
     return 1;
   }
   load_settings();
+  // Create the management UI first so a port conflict cannot hide Settings
+  // or service removal from the user.
+  if (tray && !create_tray()) return 1;
   mg_mgr_init(&mgr);
-  if (!listen_http(&mgr)) { mg_mgr_free(&mgr); if (tray) MessageBoxW(NULL, L"Failed to start HTTP server.", L"Mongoose", MB_OK | MB_ICONERROR); return 1; }
-  if (tray && !create_tray()) { mg_mgr_free(&mgr); return 1; }
+  s_http_listening = listen_http(&mgr);
+  if (!s_http_listening && !tray) { mg_mgr_free(&mgr); return 1; }
+  if (!tray && s_service_handle) {
+    s_service_status.dwCurrentState = SERVICE_RUNNING;
+    s_service_status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
+    SetServiceStatus(s_service_handle, &s_service_status);
+  }
   while (!InterlockedCompareExchange(&s_stop, 0, 0)) {
     if (tray) {
       MSG msg;
@@ -332,14 +387,12 @@ static int run_server(BOOL tray) {
         s_restart = FALSE;
         mg_mgr_free(&mgr);
         mg_mgr_init(&mgr);
-        if (!listen_http(&mgr)) {
-          MessageBoxW(NULL, L"Failed to restart HTTP server with the new settings.", L"Mongoose", MB_OK | MB_ICONERROR);
-          InterlockedExchange(&s_stop, 1);
-        }
+        s_http_listening = listen_http(&mgr);
       }
     }
     if (!InterlockedCompareExchange(&s_stop, 0, 0)) mg_mgr_poll(&mgr, 100);
   }
+  s_http_listening = FALSE;
   if (tray) {
     Shell_NotifyIconW(NIM_DELETE, &s_icon);
     DestroyWindow(s_window); s_window = NULL;

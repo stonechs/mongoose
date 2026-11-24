@@ -1,7 +1,7 @@
 # Project status
 
 Updated: 2026-11-24
-Project version: V1.0
+Project version: V1.0.1
 
 ## Baseline
 
@@ -155,7 +155,7 @@ Project version: V1.0
 
 ## Versioning
 
-- Current project version: V0.0.2. The tray menu displays this application
+- Current project version: V1.0.1. The tray menu displays this application
   version; increment the patch component by 0.0.1 for each code change.
 - After a code change builds and its applicable runtime checks pass, record it
   in a local Git commit and create the matching version tag.
@@ -248,3 +248,39 @@ Project version: V1.0
 - Crinkler used a 1 MB hash table, with Tiny compressor and Tiny import off.
 - The release contains the three EXEs; `index.html` and `files/` remain beside
   the EXE at runtime and are available in the tagged source tree under `web_root/`.
+
+## V1.0.1 startup and service recovery (2026-11-24)
+
+- The tray window is created before attempting the HTTP bind. If the configured
+  port is occupied, the app stays open without a blocking error dialog; the tray
+  menu reports that HTTP is not listening, keeps Edit Settings and service
+  removal available, and disables Start browser. Saving settings retries bind.
+- Service mode now reports `SERVICE_RUNNING` after a successful bind so the
+  Service Control Manager can stop newly installed services normally.
+- If a legacy service rejects a stop request with
+  `ERROR_SERVICE_CANNOT_ACCEPT_CTRL`, Deinstall marks it for removal and informs
+  the user that a restart may be needed to complete removal.
+- Headless port-conflict regression: with the existing Mongoose service holding
+  port 8000, invoked Edit Settings, changed to 8001, then verified `/` and
+  `/files/` returned HTTP 200 with the expected page title and `readme.txt`.
+  The test app exited and released 8001. Existing service PID 3688 remained
+  untouched on port 8000; its current reported state was `START_PENDING`.
+- Rebuilt and independently tested all three delivery EXEs from
+  `C:\Windows\Temp`: Clang x86 (50,688 B), Crinkler x86 (23,000 B), and Clang
+  x64 (64,000 B). Each returned HTTP 200 for `/` and `/files/`; all test
+  processes were stopped and port 8001 was released.
+- Crinkler used a 1 MB hash table with Tiny compressor and Tiny import disabled.
+- Restored the test `mongoose.conf` in `dist/V1.0.1` to the default port 8000.
+- The old installed service was not stopped or uninstalled during verification.
+
+## V1.0.1 update (2026-11-24)
+
+- Crinkler now embeds the compiled `IDD_SETTINGS` dialog template as ordinary
+  data and opens it with `DialogBoxIndirectParamW`; GCC and Clang continue to
+  load the dialog from `tray.rc` resources.
+- The Crinkler branch resolves `DialogBoxIndirectParamW` with `GetProcAddress`;
+  linking it as a direct import caused a startup access violation in Crinkler.
+- Rebuilt only the Crinkler x86 executable (22,888 B). A Crinkler-compressed
+  headless dialog test opened the embedded template, found all expected controls,
+  and saved settings. The server returned HTTP 200 for `/` and `/files/`; its
+  process was stopped and port 8000 was clear afterward.

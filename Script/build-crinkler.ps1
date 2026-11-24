@@ -100,7 +100,65 @@ foreach ($unit in @('main', 'mongoose')) {
 
 $resourceCompiler = (Get-Command windres -ErrorAction Stop).Source
 & $resourceCompiler -DMG_CRINKLER=1 -I $sourceDir -F pe-i386 -O coff -i (Join-Path $sourceDir 'tray.rc') -o (Join-Path $objectDir 'tray.obj')
-if ($LASTEXITCODE -ne 0) { throw "windres failed with exit code $LASTEXITCODE" }
+if ($LASTEXITCODE -ne 0) { throw "windres failed to create Crinkler resources with exit code $LASTEXITCODE" }
+& $resourceCompiler -I $sourceDir -F pe-i386 -O res -i (Join-Path $sourceDir 'tray.rc') -o (Join-Path $objectDir 'tray.res')
+if ($LASTEXITCODE -ne 0) { throw "windres failed to compile tray resources with exit code $LASTEXITCODE" }
+
+$resourceBytes = [IO.File]::ReadAllBytes((Join-Path $objectDir 'tray.res'))
+function Read-ResourceIdentifier([byte[]]$bytes, [ref]$offset) {
+    $value = [BitConverter]::ToUInt16($bytes, $offset.Value)
+    $offset.Value += 2
+    if ($value -eq 65535) {
+        $value = [BitConverter]::ToUInt16($bytes, $offset.Value)
+        $offset.Value += 2
+        return [int]$value
+    }
+    if ($value -eq 0) { return '' }
+    $name = [Text.StringBuilder]::new()
+    while ($value -ne 0) {
+        [void]$name.Append([char]$value)
+        $value = [BitConverter]::ToUInt16($bytes, $offset.Value)
+        $offset.Value += 2
+    }
+    return $name.ToString()
+}
+
+$dialogTemplate = $null
+$offset = 0
+while ($offset -lt $resourceBytes.Length) {
+    if ($resourceBytes.Length - $offset -lt 8) { throw 'Malformed Windows resource file.' }
+    $recordStart = $offset
+    $dataSize = [BitConverter]::ToUInt32($resourceBytes, $offset)
+    $headerSize = [BitConverter]::ToUInt32($resourceBytes, $offset + 4)
+    $identifierOffset = $offset + 8
+    $type = Read-ResourceIdentifier $resourceBytes ([ref]$identifierOffset)
+    $name = Read-ResourceIdentifier $resourceBytes ([ref]$identifierOffset)
+    $dataOffset = $recordStart + $headerSize
+    if ($headerSize -lt ($identifierOffset - $recordStart) -or $dataOffset + $dataSize -gt $resourceBytes.Length) {
+        throw 'Malformed Windows resource record.'
+    }
+    if ($type -eq 5 -and $name -eq 300) {
+        $dialogTemplate = [byte[]]::new($dataSize)
+        [Array]::Copy($resourceBytes, $dataOffset, $dialogTemplate, 0, $dataSize)
+        break
+    }
+    $offset = [int](($dataOffset + $dataSize + 3) -band -4)
+}
+if ($null -eq $dialogTemplate) { throw 'IDD_SETTINGS was not found in tray.rc resources.' }
+$templateLines = for ($i = 0; $i -lt $dialogTemplate.Length; $i += 16) {
+    $end = [Math]::Min($i + 15, $dialogTemplate.Length - 1)
+    '  ' + (($dialogTemplate[$i..$end] | ForEach-Object { '0x{0:X2}' -f $_ }) -join ', ') + ','
+}
+$templateSource = "__declspec(align(4)) const unsigned char mg_settings_template[] = {`r`n$($templateLines -join "`r`n")`r`n};`r`nconst unsigned int mg_settings_template_size = $($dialogTemplate.Length);`r`n"
+$templateSourceFile = Join-Path $objectDir 'settings-template.c'
+[IO.File]::WriteAllText($templateSourceFile, $templateSource, [Text.Encoding]::ASCII)
+
+$templateCompileArgs = @(
+    '--target=i686-pc-windows-msvc', '/nologo', '/c', '/O1', '/clang:-Oz', '/GS-', '/Zl',
+    '/MT', '/TC', '/std:c11', "/Fo:$(Join-Path $objectDir 'settings-template.obj')", $templateSourceFile
+)
+& $compiler.Source @templateCompileArgs
+if ($LASTEXITCODE -ne 0) { throw "Clang failed to compile embedded settings template with exit code $LASTEXITCODE" }
 
 $iconBytes = [IO.File]::ReadAllBytes((Join-Path $sourceDir 'systray.ico'))
 $iconValues = ($iconBytes | ForEach-Object { '0x{0:X2}' -f $_ }) -join ', '
@@ -118,6 +176,7 @@ $linkInputs = @(
     (Join-Path $objectDir 'main.obj')
     (Join-Path $objectDir 'mongoose.obj')
     (Join-Path $objectDir 'icon-data.obj')
+    (Join-Path $objectDir 'settings-template.obj')
     (Join-Path $objectDir 'tray.obj')
     (Join-Path $umLibDir 'WS2_32.Lib')
     (Join-Path $umLibDir 'kernel32.Lib')
