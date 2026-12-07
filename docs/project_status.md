@@ -1,7 +1,7 @@
 # Project status
 
-Updated: 2026-11-24
-Project version: V1.0.2
+Updated: 2026-12-06
+Project version: V1.0.3
 
 ## Baseline
 
@@ -155,7 +155,7 @@ Project version: V1.0.2
 
 ## Versioning
 
-- Current project version: V1.0.2. The tray menu displays this application
+- Current project version: V1.0.3. The tray menu displays this application
   version; increment the patch component by 0.0.1 for each code change.
 - After a code change builds and its applicable runtime checks pass, record it
   in a local Git commit and create the matching version tag.
@@ -307,4 +307,22 @@ Project version: V1.0.2
 - GitHub Release: https://github.com/stonechs/mongoose/releases/tag/V1.0.2
   includes Clang x86 (51,200 B), Crinkler x86 (23,098 B), and Clang x64
   (65,024 B). GitHub asset SHA-256 values match the local executables.
+
+## V1.0.3 icon and formatter trimming (2026-12-06)
+
+- Resized the tray icon to 32×32 and encoded it as a high-compression PNG ICO
+  (1,197 B). The Crinkler build embeds the aligned image payload directly in
+  the EXE; the icon remains single-file and startup-tested. Clang `.rsrc`
+  sections fell from 17,752 B to 1,992 B.
+- Disabled unused floating-point `%f`/`%g` formatting by default through
+  `MG_ENABLE_FLOAT_PRINTF=0`. `-EnableFloatPrintf` restores it when needed.
+- Controlled float-on comparison: float trimming reduced Clang x86 from
+  35,328 B to 33,792 B (1,536 B), Clang x64 from 49,152 B to 47,616 B
+  (1,536 B), and Crinkler x86 from 23,143 B to 22,114 B (1,029 B).
+- Rebuilt only the official Clang x86, Clang x64, and Crinkler x86 artifacts.
+  Each started from outside its EXE directory and returned HTTP 200 for `/`
+  and `/files/`; the home page title and `readme.txt` listing were verified.
+  Each test process was stopped afterward.
+- Crinkler used a 1 MB hash table, with Tiny compressor and Tiny import off.
+- Artifact hashes and sizes are recorded in [releases/V1.0.3.md](releases/V1.0.3.md).
 

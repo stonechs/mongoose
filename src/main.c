@@ -9,7 +9,7 @@
 #ifndef HTTP_PORT
 #define HTTP_PORT 8000
 #endif
-#define APP_VERSION L"V1.0.2"
+#define APP_VERSION L"V1.0.3"
 
 #define WM_TRAY (WM_APP + 1)
 #define ID_QUIT 100
@@ -117,20 +117,15 @@ static BOOL save_settings(void) {
   return ok;
 }
 
-#if defined(MG_CRINKLER)
-extern const unsigned char mg_systray_ico[];
-extern const unsigned int mg_systray_ico_size;
 extern const unsigned char mg_settings_template[];
 extern const unsigned int mg_settings_template_size;
 
+#if defined(MG_CRINKLER)
+extern const unsigned char mg_systray_icon[];
+extern const unsigned int mg_systray_icon_size;
+
 static HICON load_embedded_icon(void) {
-  const unsigned char *p = mg_systray_ico;
-  DWORD size, offset;
-  if (mg_systray_ico_size < 22 || p[2] != 1 || p[3] != 0 || p[4] == 0) return NULL;
-  size = (DWORD) p[14] | ((DWORD) p[15] << 8) | ((DWORD) p[16] << 16) | ((DWORD) p[17] << 24);
-  offset = (DWORD) p[18] | ((DWORD) p[19] << 8) | ((DWORD) p[20] << 16) | ((DWORD) p[21] << 24);
-  if (offset > mg_systray_ico_size || size > mg_systray_ico_size - offset) return NULL;
-  return CreateIconFromResourceEx((PBYTE) p + offset, size, TRUE, 0x00030000,
+  return CreateIconFromResourceEx((PBYTE) mg_systray_icon, mg_systray_icon_size, TRUE, 0x00030000,
                                   16, 16, LR_DEFAULTCOLOR);
 }
 #endif

@@ -1,6 +1,6 @@
 # Mongoose HTTP Server
 
-Windows IPv4 static web server based on Mongoose. Current version: **V1.0.2**.
+Windows IPv4 static web server based on Mongoose. Current version: **V1.0.3**.
 
 ## Build
 
@@ -14,6 +14,8 @@ Run from the project root:
 
 These produce the three official builds in `dist/`: Clang x86, Crinkler x86,
 and Clang x64. Build scripts copy the sample `index.html` beside the EXEs.
+Floating-point `printf` formatting is disabled by default; pass
+`-EnableFloatPrintf` to either build script if `%f` or `%g` formatting is needed.
 
 ## Run
 

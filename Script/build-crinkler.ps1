@@ -1,6 +1,8 @@
 param(
     [string]$CrinklerPath,
-    [switch]$BuildTinyImport
+    [switch]$BuildTinyImport,
+    [switch]$EnableFloatPrintf,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,7 +10,13 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $sourceDir = Join-Path $projectRoot 'src'
 $objectDir = Join-Path $projectRoot 'build\crinkler-x86'
-$outputDir = Join-Path $projectRoot 'dist'
+$outputDir = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    Join-Path $projectRoot 'dist'
+} elseif ([IO.Path]::IsPathRooted($OutputDirectory)) {
+    $OutputDirectory
+} else {
+    Join-Path $projectRoot $OutputDirectory
+}
 $programFilesX86 = ${env:ProgramFiles(x86)}
 
 if ([string]::IsNullOrWhiteSpace($CrinklerPath)) {
@@ -74,6 +82,12 @@ $defines = @(
     '-DMG_OTA=MG_OTA_NONE'
     '-DMG_CRINKLER=1'
 )
+
+$defines += if ($EnableFloatPrintf) {
+    '-DMG_ENABLE_FLOAT_PRINTF=1'
+} else {
+    '-DMG_ENABLE_FLOAT_PRINTF=0'
+}
 
 foreach ($unit in @('main', 'mongoose')) {
     $compileArgs = @(
@@ -160,9 +174,14 @@ $templateCompileArgs = @(
 & $compiler.Source @templateCompileArgs
 if ($LASTEXITCODE -ne 0) { throw "Clang failed to compile embedded settings template with exit code $LASTEXITCODE" }
 
-$iconBytes = [IO.File]::ReadAllBytes((Join-Path $sourceDir 'systray.ico'))
+$iconFile = [IO.File]::ReadAllBytes((Join-Path $sourceDir 'systray.ico'))
+$iconSize = [BitConverter]::ToUInt32($iconFile, 14)
+$iconOffset = [BitConverter]::ToUInt32($iconFile, 18)
+if ($iconOffset + $iconSize -gt $iconFile.Length) { throw 'Malformed tray icon file.' }
+$iconBytes = [byte[]]::new($iconSize)
+[Array]::Copy($iconFile, $iconOffset, $iconBytes, 0, $iconSize)
 $iconValues = ($iconBytes | ForEach-Object { '0x{0:X2}' -f $_ }) -join ', '
-$iconSource = "const unsigned char mg_systray_ico[] = {$iconValues};`r`nconst unsigned int mg_systray_ico_size = $($iconBytes.Length);`r`n"
+$iconSource = "__declspec(align(16)) const unsigned char mg_systray_icon[] = {$iconValues};`r`nconst unsigned int mg_systray_icon_size = $($iconBytes.Length);`r`n"
 $iconSourceFile = Join-Path $objectDir 'icon-data.c'
 [IO.File]::WriteAllText($iconSourceFile, $iconSource, [Text.Encoding]::ASCII)
 $iconCompileArgs = @(

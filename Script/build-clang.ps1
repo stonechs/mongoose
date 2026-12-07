@@ -1,14 +1,22 @@
 param(
     [ValidateSet('x64', 'x86')]
     [string]$Architecture = 'x64',
-    [switch]$LinkTimeOptimization
+    [switch]$LinkTimeOptimization,
+    [switch]$EnableFloatPrintf,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $sourceDir = Join-Path $projectRoot 'src'
-$outputDir = Join-Path $projectRoot 'dist'
+$outputDir = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    Join-Path $projectRoot 'dist'
+} elseif ([IO.Path]::IsPathRooted($OutputDirectory)) {
+    $OutputDirectory
+} else {
+    Join-Path $projectRoot $OutputDirectory
+}
 $objectDir = Join-Path $projectRoot "build\clang-$Architecture"
 $target = if ($Architecture -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
 $outputName = if ($LinkTimeOptimization) {
@@ -51,6 +59,12 @@ $arguments = @(
     '-DMG_TLS=MG_TLS_NONE'
     '-DMG_OTA=MG_OTA_NONE'
 )
+
+$arguments += if ($EnableFloatPrintf) {
+    '-DMG_ENABLE_FLOAT_PRINTF=1'
+} else {
+    '-DMG_ENABLE_FLOAT_PRINTF=0'
+}
 
 if ($Architecture -eq 'x86') {
     $arguments += '-DMG_CUSTOM_ENTRY=1'

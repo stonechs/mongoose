@@ -3058,6 +3058,7 @@ static bool is_digit(int c) {
   return c >= '0' && c <= '9';
 }
 
+#if MG_ENABLE_FLOAT_PRINTF
 static int addexp(char *buf, int e, int sign) {
   int n = 0;
   buf[n++] = 'e';
@@ -3160,6 +3161,7 @@ static size_t mg_dtoa(char *dst, size_t dstlen, double d, int width, bool tz) {
   buf[n] = '\0';
   return mg_snprintf(dst, dstlen, "%s", buf);
 }
+#endif
 
 static size_t mg_lld(char *buf, int64_t val, bool is_signed, bool is_hex) {
   const char *letters = "0123456789abcdef";
@@ -3227,16 +3229,22 @@ size_t mg_vxprintf(void (*out)(char, void *), void *param, const char *fmt,
       }
       if (c == 'z') is_long = 1, c = fmt[++i];
       if (c == 'p') x = 1, is_long = 1;
-      if (c == 'd' || c == 'u' || c == 'x' || c == 'X' || c == 'p' ||
-          c == 'g' || c == 'f') {
+      if (c == 'd' || c == 'u' || c == 'x' || c == 'X' || c == 'p'
+#if MG_ENABLE_FLOAT_PRINTF
+          || c == 'g' || c == 'f'
+#endif
+      ) {
         bool s = (c == 'd'), h = (c == 'x' || c == 'X' || c == 'p');
         char tmp[40];
         size_t xl = x ? 2 : 0;
+#if MG_ENABLE_FLOAT_PRINTF
         if (c == 'g' || c == 'f') {
           double v = va_arg(*ap, double);
           if (pr == ~0U) pr = 6;
           k = mg_dtoa(tmp, sizeof(tmp), v, (int) pr, c == 'g');
-        } else if (is_long == 2) {
+        } else
+#endif
+        if (is_long == 2) {
           int64_t v = va_arg(*ap, int64_t);
           k = mg_lld(tmp, v, s, h);
         } else if (is_long == 1) {
