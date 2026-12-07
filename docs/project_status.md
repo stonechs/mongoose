@@ -1,7 +1,7 @@
 # Project status
 
-Updated: 2026-12-06
-Project version: V1.0.3
+Updated: 2026-12-07
+Project version: V1.0.4
 
 ## Baseline
 
@@ -155,7 +155,7 @@ Project version: V1.0.3
 
 ## Versioning
 
-- Current project version: V1.0.3. The tray menu displays this application
+- Current project version: V1.0.4. The tray menu displays this application
   version; increment the patch component by 0.0.1 for each code change.
 - After a code change builds and its applicable runtime checks pass, record it
   in a local Git commit and create the matching version tag.
@@ -325,4 +325,15 @@ Project version: V1.0.3
   Each test process was stopped afterward.
 - Crinkler used a 1 MB hash table, with Tiny compressor and Tiny import off.
 - Artifact hashes and sizes are recorded in [releases/V1.0.3.md](releases/V1.0.3.md).
+
+## V1.0.4 HTTP uploads (2026-12-07)
+
+- Enabled Mongoose HTTP file uploads with `POST` and `PUT`, including streamed
+  handling for request bodies larger than the 3 MiB receive buffer.
+- Tested Clang x86, Clang x64, and Crinkler x86 independently: `/` and `/files/`
+  returned HTTP 200; a small POST and a 4 MiB PUT were saved, downloaded, and
+  SHA-256 checked; `/files/` listed both files. All test servers were stopped.
+- Uploads have no authentication. The server binds to all IPv4 interfaces; use
+  it only on a trusted network.
+- Artifact sizes and SHA-256 values are in [releases/V1.0.4.md](releases/V1.0.4.md).
 

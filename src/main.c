@@ -9,7 +9,7 @@
 #ifndef HTTP_PORT
 #define HTTP_PORT 8000
 #endif
-#define APP_VERSION L"V1.0.3"
+#define APP_VERSION L"V1.0.4"
 
 #define WM_TRAY (WM_APP + 1)
 #define ID_QUIT 100
@@ -131,10 +131,15 @@ static HICON load_embedded_icon(void) {
 #endif
 
 static void http_handler(struct mg_connection *c, int ev, void *ev_data) {
-  if (ev == MG_EV_HTTP_MSG) {
+  if (ev == MG_EV_HTTP_HDRS || ev == MG_EV_HTTP_MSG) {
     struct mg_http_message *hm = (struct mg_http_message *) ev_data;
-    const struct mg_http_serve_opts opts = {.root_dir = s_root, .enable_dir_listing = s_settings.listing};
-    mg_http_serve_dir(c, hm, &opts);
+    const struct mg_http_serve_opts opts = {
+      .root_dir = s_root,
+      .enable_upload = true,
+      .enable_dir_listing = s_settings.listing
+    };
+    if (ev == MG_EV_HTTP_HDRS) mg_http_serve_upload(c, hm, &opts);
+    else mg_http_serve_dir(c, hm, &opts);
   }
 }
 
